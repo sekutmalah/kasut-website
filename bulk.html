@@ -54,7 +54,7 @@
 
   <section>
     <h2>1. Pilih folder gambar</h2>
-    <p>Satu folder untuk satu model, satu gambar untuk satu warna. Contoh: GAMBAR KASUT / Adidas Samba / gambar1.jpg</p>
+    <p>Pilih folder paling atas (LIST KASUT). Susunan: LIST KASUT / BRAND NIKE / MODEL ALPHAFLY 3 / gambar.jpg</p>
     <input type="file" id="folder" webkitdirectory multiple>
     <div class="msg" id="folderMsg"></div>
   </section>
@@ -163,21 +163,25 @@ onAuthStateChanged(auth, async user => {
 });
 
 // ─── 1. FOLDER ───────────────────────────────────────────
-const titleCase = s => s.replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/\S+/g, w => w === w.toLowerCase() || (w === w.toUpperCase() && w.length > 3) ? w[0].toUpperCase()+w.slice(1).toLowerCase() : w);
+// Capitals become Title Case, except short codes such as QC, SL, GTX
+const titleCase = s => s.replace(/_+/g, ' ').replace(/\s+/g, ' ').trim().replace(/\S+/g, w => w === w.toLowerCase() || (w === w.toUpperCase() && w.length > 2 && /[AEIOU]/.test(w)) ? w[0].toUpperCase()+w.slice(1).toLowerCase() : w);
+const folderName = s => titleCase(s.replace(/[_\s]+/g, ' ').trim().replace(/^(brand|model)\s+/i, '')); // "BRAND  NIKE" -> "Nike"
+const SPELLING = { Solomon: 'Salomon' };
 const letters = s => s.toUpperCase().replace(/[^A-Z0-9 ]/g, '');
 const code2 = s => { const w = letters(s).split(' ').filter(Boolean); return ((w.length > 1 ? w[0][0]+w[1][0] : (w[0] || 'XX').slice(0, 2))+'X').slice(0, 2); };
 const TWO_WORD_BRANDS = ['new balance', 'onitsuka tiger', 'under armour', 'air jordan', 'the north face'];
 
 function newModel(folder) {
   const parts = folder.split('/');
-  const name = titleCase(parts[parts.length - 1]);
+  const name = folderName(parts[parts.length - 1]);
   let brand, model;
-  if (parts.length > 1) { brand = titleCase(parts[parts.length - 2]); model = name.toLowerCase().startsWith(brand.toLowerCase()+' ') ? name.slice(brand.length + 1) : name; }
+  if (parts.length > 1) { brand = folderName(parts[parts.length - 2]); model = name.toLowerCase().startsWith(brand.toLowerCase()+' ') ? name.slice(brand.length + 1) : name; }
   else {
     const two = TWO_WORD_BRANDS.find(b => name.toLowerCase().startsWith(b+' '));
     const cut = two ? two.length : name.indexOf(' ');
     brand = cut > 0 ? name.slice(0, cut) : name; model = cut > 0 ? name.slice(cut + 1) : name;
   }
+  brand = SPELLING[brand] || brand;
   const bc = code2(brand), used = new Set(Object.values(state.models).filter(m => m.bc === bc).map(m => m.mc));
   let mc = code2(model); const chars = '23456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
   for (let i = 0; used.has(mc) && i < chars.length; i++) mc = mc[0]+chars[i];
@@ -194,6 +198,7 @@ $('folder').onchange = e => {
     if (parts.length < 2) { loose.push(f.name); continue; }
     const path = parts.join('/'), folder = parts.slice(0, -1).join('/');
     files.set(path, f);
+    if (state.models[folder] && /^brand /i.test(state.models[folder].brand)) delete state.models[folder]; // named by an older version of this page
     if (!state.models[folder]) state.models[folder] = newModel(folder);
     if (!state.items[path]) { state.items[path] = { n: next++, folder, url: '', color: '', sizes: '' }; added++; }
   }
