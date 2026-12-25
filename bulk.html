@@ -166,7 +166,7 @@ onAuthStateChanged(auth, async user => {
 // Capitals become Title Case, except short codes such as QC, SL, GTX
 const titleCase = s => s.replace(/_+/g, ' ').replace(/\s+/g, ' ').trim().replace(/\S+/g, w => w === w.toLowerCase() || (w === w.toUpperCase() && w.length > 2 && /[AEIOU]/.test(w)) ? w[0].toUpperCase()+w.slice(1).toLowerCase() : w);
 const folderName = s => titleCase(s.replace(/[_\s]+/g, ' ').trim().replace(/^(brand|model)\s+/i, '')); // "BRAND  NIKE" -> "Nike"
-const SPELLING = { Solomon: 'Salomon' };
+const SPELLING = { Solomon: 'Salomon', QC: 'On', OC: 'On' };
 const letters = s => s.toUpperCase().replace(/[^A-Z0-9 ]/g, '');
 const code2 = s => { const w = letters(s).split(' ').filter(Boolean); return ((w.length > 1 ? w[0][0]+w[1][0] : (w[0] || 'XX').slice(0, 2))+'X').slice(0, 2); };
 const TWO_WORD_BRANDS = ['new balance', 'onitsuka tiger', 'under armour', 'air jordan', 'the north face'];
@@ -175,7 +175,7 @@ function newModel(folder) {
   const parts = folder.split('/');
   const name = folderName(parts[parts.length - 1]);
   let brand, model;
-  if (parts.length > 1) { brand = folderName(parts[parts.length - 2]); model = name.toLowerCase().startsWith(brand.toLowerCase()+' ') ? name.slice(brand.length + 1) : name; }
+  if (parts.length > 1) { brand = folderName(parts[parts.length - 2]); brand = SPELLING[brand] || brand; model = name.toLowerCase().startsWith(brand.toLowerCase()+' ') ? name.slice(brand.length + 1) : name; }
   else {
     const two = TWO_WORD_BRANDS.find(b => name.toLowerCase().startsWith(b+' '));
     const cut = two ? two.length : name.indexOf(' ');
@@ -198,7 +198,7 @@ $('folder').onchange = e => {
     if (parts.length < 2) { loose.push(f.name); continue; }
     const path = parts.join('/'), folder = parts.slice(0, -1).join('/');
     files.set(path, f);
-    if (state.models[folder] && /^brand /i.test(state.models[folder].brand)) delete state.models[folder]; // named by an older version of this page
+    if (state.models[folder] && (/^brand /i.test(state.models[folder].brand) || SPELLING[state.models[folder].brand])) delete state.models[folder]; // named by an older version of this page
     if (!state.models[folder]) state.models[folder] = newModel(folder);
     if (!state.items[path]) { state.items[path] = { n: next++, folder, url: '', color: '', sizes: '' }; added++; }
   }
