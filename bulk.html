@@ -82,7 +82,7 @@
 
   <section>
     <h2>4. Maklumat setiap model</h2>
-    <p>Harga dan stok di sini diguna untuk semua warna dalam model tu. Stok ditulis sebagai saiz=jumlah, contoh: 40=1 41=2 42=1</p>
+    <p>Harga dan stok di sini diguna untuk semua warna dalam model tu. Stok ditulis sebagai saiz=jumlah, contoh: 40=1 41=2 42=1, atau 36-45=1 untuk semua saiz</p>
     <div class="scroll"><table><thead><tr><th>Folder</th><th>Brand</th><th>Model</th><th>Kod brand</th><th>Kod model</th><th>Asal RM</th><th>Retail RM</th><th>50 pcs RM</th><th>100 pcs RM</th><th>Stok ikut saiz</th></tr></thead><tbody id="models"></tbody></table></div>
   </section>
 
@@ -304,9 +304,10 @@ $('btnSheets').onclick = async () => {
 $('colorFile').onchange = async e => { const f = e.target.files[0]; if (f) { $('colorText').value = await f.text(); $('btnColors').click(); } e.target.value = ''; };
 $('btnColors').onclick = () => {
   const byN = {}; for (const [path, i] of Object.entries(state.items)) byN[i.n] = path;
-  let ok = 0; const bad = [];
+  let ok = 0, priced = 0; const bad = [], rules = [];
   for (const line of $('colorText').value.split('\n')) {
     if (!line.trim()) continue;
+    if (line.trim()[0] === '@') { rules.push(line.trim().slice(1)); continue; }
     const m = line.match(/^\s*(\d+)\s*[=:.\t-]\s*(.+?)\s*$/);
     if (m && byN[m[1]]) {
       const item = state.items[byN[m[1]]], [color, model] = m[2].split('|').map(x => x.trim()); // "12 = Black White | Model"
@@ -314,8 +315,18 @@ $('btnColors').onclick = () => {
       if (model) moveToModel(item, model);
     } else bad.push(line.trim());
   }
+  // "@Salomon | asal=189 | retail=125 | stok=36-45=1" fills step 4 for a brand; "@*" is every brand
+  const used = new Set(Object.values(state.items).map(i => i.folder)), FIELD = { asal: 'orig', retail: 'retail', '50pcs': 'b50', '100pcs': 'b100', stok: 'sizes' };
+  for (const rule of rules) {
+    const [brand, ...parts] = rule.split('|').map(x => x.trim());
+    for (const key of used) {
+      const mo = state.models[key]; if (brand !== '*' && mo.brand.toLowerCase() !== brand.toLowerCase()) continue;
+      for (const part of parts) { const at = part.indexOf('='), field = FIELD[part.slice(0, at).trim().toLowerCase()]; if (field) mo[field] = part.slice(at + 1).trim(); }
+      priced++;
+    }
+  }
   save(); render();
-  say('colorMsg', ok+' warna diisi.'+(bad.length ? '\nBaris tak difahami: '+bad.slice(0, 5).join(' | ') : ''), bad.length ? 'err' : 'ok');
+  say('colorMsg', ok+' warna diisi.'+(priced ? ' Harga dan stok model diisi.' : '')+(bad.length ? '\nBaris tak difahami: '+bad.slice(0, 5).join(' | ') : ''), bad.length ? 'err' : 'ok');
 };
 
 // ─── 4–5. TABLES ─────────────────────────────────────────
@@ -324,9 +335,9 @@ function parseSizes(text) { // "40=1 41=2" -> {ok, sizes, total}
   const t = String(text || '').replace(/\s*[=:]\s*/g, '=').trim();
   if (!t) return { ok: false, sizes, total };
   for (const tok of t.split(/[\s,;]+/).filter(Boolean)) {
-    const m = tok.match(/^(\d+)=(\d+)$/);
-    if (!m || !SIZES.includes(m[1])) return { ok: false, bad: tok, sizes, total };
-    sizes[m[1]] = +m[2];
+    const m = tok.match(/^(\d+)(?:-(\d+))?=(\d+)$/), to = m && (m[2] || m[1]); // 40=1 or 36-45=1
+    if (!m || !SIZES.includes(m[1]) || !SIZES.includes(to) || +to < +m[1]) return { ok: false, bad: tok, sizes, total };
+    for (let z = +m[1]; z <= +to; z++) sizes[z] = +m[3];
   }
   total = Object.values(sizes).reduce((a, b) => a + b, 0);
   return { ok: true, sizes, total };

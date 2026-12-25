@@ -408,7 +408,7 @@ window.renderProducts = function() {
       '<div class="card-brand">'+(p.brand||'—')+'</div>'+
       '<div class="card-name">'+p.name+'</div>'+
       (p.model||p.color?'<div class="card-model">'+(p.model||'')+(p.color?' / '+p.color:'')+'</div>':'')+
-      (p.priceRetail?'<div class="card-price">RM '+p.priceRetail+'</div>':'')+
+      (p.priceRetail?'<div class="card-price">'+(parseFloat(p.priceOriginal)>parseFloat(p.priceRetail)?'<s style="opacity:.55;font-weight:400;font-size:.8em;margin-right:8px">RM '+p.priceOriginal+'</s>':'')+'RM '+p.priceRetail+'</div>':'')+
       '<div class="sizes-label">Saiz Tersedia</div>'+
       '<div class="sizes-grid">'+chips+'</div>'+
       cta+'</div></div>';
