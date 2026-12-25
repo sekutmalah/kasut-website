@@ -72,10 +72,11 @@
 
   <section>
     <h2>3. Warna</h2>
-    <p>Muat turun helaian gambar, hantar kepada Claude, lepas tu tampal senarai yang dia bagi. Contoh baris: 12 = Black White</p>
+    <p>Muat turun helaian gambar, hantar kepada Claude, lepas tu tampal senarai yang dia bagi. Contoh baris: 12 = Black White. Boleh juga asingkan model: 12 = Black White | Cloudtilt</p>
     <button class="alt" id="btnSheets">Muat turun helaian gambar</button>
     <textarea id="colorText" rows="5" style="margin:10px 0" placeholder="1 = Black White&#10;2 = Cream Green" aria-label="Senarai warna"></textarea>
     <button id="btnColors">Guna senarai warna</button>
+    <label style="margin-top:10px">atau pilih fail senarai (.txt)<input type="file" id="colorFile" accept=".txt"></label>
     <div class="msg" id="colorMsg"></div>
   </section>
 
@@ -182,10 +183,20 @@ function newModel(folder) {
     brand = cut > 0 ? name.slice(0, cut) : name; model = cut > 0 ? name.slice(cut + 1) : name;
   }
   brand = SPELLING[brand] || brand;
-  const bc = code2(brand), used = new Set(Object.values(state.models).filter(m => m.bc === bc).map(m => m.mc));
+  const bc = code2(brand);
+  return { brand, model, bc, mc: freeModelCode(bc, model), orig: '', retail: '', b50: '', b100: '', sizes: '' };
+}
+function freeModelCode(bc, model) {
+  const used = new Set(Object.values(state.models).filter(m => m.bc === bc).map(m => m.mc));
   let mc = code2(model); const chars = '23456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
   for (let i = 0; used.has(mc) && i < chars.length; i++) mc = mc[0]+chars[i];
-  return { brand, model, bc, mc, orig: '', retail: '', b50: '', b100: '', sizes: '' };
+  return mc;
+}
+// One folder can hold several models: give those shoes their own row in step 4
+function moveToModel(item, name) {
+  const home = item.home || item.folder, base = state.models[home], key = home+' › '+name;
+  if (!state.models[key]) state.models[key] = { ...base, model: name, mc: freeModelCode(base.bc, name) };
+  item.home = home; item.folder = key;
 }
 
 $('folder').onchange = e => {
@@ -282,7 +293,7 @@ $('btnSheets').onclick = async () => {
       } catch (e) { bad.push(i.path); }
       x.fillStyle = '#000'; x.fillRect(X, Y, S - 2, H);
       x.fillStyle = '#fff'; x.font = 'bold 28px sans-serif'; x.fillText(i.n, X + 8, Y + 30);
-      x.font = '16px sans-serif'; x.fillText(i.folder.split('/').pop().slice(0, 24), X + 74, Y + 27);
+      x.font = '16px sans-serif'; x.fillText((i.home || i.folder).split('/').pop().slice(0, 24), X + 74, Y + 27);
     }
     download(await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85)), 'helaian-'+String(p + 1).padStart(2, '0')+'.jpg');
     await new Promise(r => setTimeout(r, 500));
@@ -290,13 +301,18 @@ $('btnSheets').onclick = async () => {
   $('btnSheets').disabled = false;
   say('colorMsg', pages+' helaian dimuat turun. Kalau Chrome tanya, benarkan muat turun berbilang fail.'+(bad.length ? '\nTak boleh dibaca: '+bad.slice(0, 8).join(', ') : ''), bad.length ? 'err' : 'ok');
 };
+$('colorFile').onchange = async e => { const f = e.target.files[0]; if (f) { $('colorText').value = await f.text(); $('btnColors').click(); } e.target.value = ''; };
 $('btnColors').onclick = () => {
   const byN = {}; for (const [path, i] of Object.entries(state.items)) byN[i.n] = path;
   let ok = 0; const bad = [];
   for (const line of $('colorText').value.split('\n')) {
     if (!line.trim()) continue;
     const m = line.match(/^\s*(\d+)\s*[=:.\t-]\s*(.+?)\s*$/);
-    if (m && byN[m[1]]) { state.items[byN[m[1]]].color = m[2]; ok++; } else bad.push(line.trim());
+    if (m && byN[m[1]]) {
+      const item = state.items[byN[m[1]]], [color, model] = m[2].split('|').map(x => x.trim()); // "12 = Black White | Model"
+      item.color = color; ok++;
+      if (model) moveToModel(item, model);
+    } else bad.push(line.trim());
   }
   save(); render();
   say('colorMsg', ok+' warna diisi.'+(bad.length ? '\nBaris tak difahami: '+bad.slice(0, 5).join(' | ') : ''), bad.length ? 'err' : 'ok');
@@ -330,6 +346,7 @@ function build() { // everything ready to publish, plus what is still missing
     if (!i.url) miss.push('gambar');
     if (!i.color) miss.push('warna');
     if (!m.brand || !m.model || m.bc.length !== 2 || m.mc.length !== 2) miss.push('model/kod');
+    else if (/semak nama/i.test(m.model) || /^((qc )?(model|design) ?)?\d{0,2}$/i.test(m.model)) miss.push('nama model sebenar');
     if (!(parseFloat(m.retail) > 0)) miss.push('harga');
     const sz = parseSizes(i.sizes || m.sizes);
     if (!sz.ok) miss.push(sz.bad ? 'stok salah: '+sz.bad : 'stok');
