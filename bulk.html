@@ -126,7 +126,7 @@ const app = initializeApp({
 });
 const auth = getAuth(app), db = getDatabase(app);
 const SIZES = ['36','37','38','39','40','41','42','43','44','45'];
-const MAX_PX = 800, QUALITY = 0.8, PARALLEL = 4, PER_SHEET = 36;
+const MAX_PX = 1200, QUALITY = 0.85, SMALL_PX = 600, PARALLEL = 4, PER_SHEET = 36;
 const KEY = 'bulk_upload_v1';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#'+c.charCodeAt(0)+';');
@@ -229,6 +229,7 @@ async function shrink(file, max = MAX_PX) {
   const blob = type => new Promise(r => c.toBlob(r, type, QUALITY));
   let b = await blob('image/webp');
   if (!b || b.type !== 'image/webp') b = await blob('image/jpeg'); // Safari can't write WebP
+  b.small = Math.min(c.width, c.height) < SMALL_PX; // the original itself is low resolution
   return b;
 }
 async function send(blob) {
@@ -245,17 +246,18 @@ async function send(blob) {
 $('btnUpload').onclick = async () => {
   state.cloud = $('cloud').value.trim(); state.preset = $('preset').value.trim(); save();
   if (!state.cloud || !state.preset) return say('upMsg', 'Isi Cloud name dan Upload preset dulu.', 'err');
-  const todo = list().filter(i => !i.url), queue = todo.filter(i => files.has(i.path));
+  const todo = list().filter(i => !i.url || i.px !== MAX_PX), queue = todo.filter(i => files.has(i.path));
   if (!queue.length) return say('upMsg', todo.length ? 'Pilih folder gambar semula di langkah 1, lepas tu cuba lagi.' : 'Semua gambar dah diupload.', todo.length ? 'err' : 'ok');
   $('btnUpload').disabled = true; $('upProg').classList.remove('hide'); $('upProg').max = queue.length; $('upProg').value = 0;
-  const total = queue.length, failed = []; let done = 0, before = 0, after = 0, stop = '';
+  const total = queue.length, failed = [], small = []; let done = 0, before = 0, after = 0, stop = '';
   const worker = async () => {
     while (queue.length && !stop) {
       const i = queue.shift(), f = files.get(i.path);
       try {
         const b = await shrink(f).catch(() => { throw new Error('gambar tak boleh dibaca (HEIC? tukar ke JPG)'); });
         const url = await send(b);
-        if (state.items[i.path]) state.items[i.path].url = url;
+        if (state.items[i.path]) { state.items[i.path].url = url; state.items[i.path].px = MAX_PX; }
+        if (b.small) small.push(i.n);
         before += f.size; after += b.size; save();
       } catch (e) { failed.push(i.path+': '+e.message); if (e.fatal) stop = e.message; }
       $('upProg').value = ++done;
@@ -266,7 +268,8 @@ $('btnUpload').onclick = async () => {
   $('btnUpload').disabled = false; render();
   const mb = n => (n / 1048576).toFixed(1)+' MB';
   say('upMsg', (stop ? 'Berhenti, Cloudinary menolak: '+stop+'\n' : '')+(done - failed.length)+' gambar siap'+(after ? ' ('+mb(before)+' jadi '+mb(after)+')' : '')+
-    (failed.length ? '\n'+failed.length+' gagal. Tekan Mula upload untuk cuba semula.\n'+failed.slice(0, 8).join('\n') : ''), failed.length ? 'err' : 'ok');
+    (failed.length ? '\n'+failed.length+' gagal. Tekan Mula upload untuk cuba semula.\n'+failed.slice(0, 8).join('\n') : '')+
+    (small.length ? '\nGambar asal kecil, mungkin nampak kabur. Nombor: '+small.sort((a, b) => a - b).join(', ') : ''), failed.length ? 'err' : 'ok');
 };
 
 // ─── 3. COLOURS ──────────────────────────────────────────
