@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Bulk Upload — Admin</title>
+<style>
+  :root { --bg:#0a0a0a; --surface:#141414; --surface2:#1e1e1e; --border:#333; --accent:#ff3c3c; --green:#00e676; --text:#f0f0f0; --muted:#999; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:var(--bg); color:var(--text); font:15px/1.5 'DM Sans',system-ui,sans-serif; }
+  .wrap { max-width:1150px; margin:0 auto; padding:20px 16px 80px; }
+  h1 { font-size:24px; margin-bottom:4px; }
+  h2 { font-size:18px; margin-bottom:6px; }
+  p { color:var(--muted); margin-bottom:10px; }
+  section { background:var(--surface); border:1px solid var(--border); padding:18px; margin-top:16px; }
+  input,textarea,select { background:var(--bg); border:1px solid var(--border); color:var(--text); padding:8px 10px; font:inherit; font-size:14px; width:100%; }
+  input:focus,textarea:focus,button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  input[type=radio] { width:auto; }
+  label { font-size:12px; color:var(--muted); display:block; }
+  button { background:var(--accent); color:#fff; border:0; padding:10px 18px; font:inherit; font-weight:600; cursor:pointer; }
+  button.alt { background:var(--surface2); border:1px solid var(--border); }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:end; margin-bottom:10px; }
+  .row > div { flex:1; min-width:150px; }
+  .msg { margin-top:10px; font-size:14px; white-space:pre-line; }
+  .msg.ok { color:var(--green); } .msg.err { color:#ff8080; }
+  .scroll { overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; font-size:13px; }
+  th,td { border-bottom:1px solid var(--border); padding:6px; text-align:left; vertical-align:middle; }
+  th { color:var(--muted); font-weight:500; white-space:nowrap; }
+  td input { min-width:64px; padding:6px; font-size:13px; }
+  td input.wide { min-width:150px; }
+  td img { width:56px; height:56px; object-fit:cover; display:block; background:var(--surface2); }
+  progress { width:100%; height:12px; margin-top:10px; accent-color:var(--green); }
+  .hide { display:none; }
+  #login { max-width:380px; margin:12vh auto 0; }
+  #login input { margin:4px 0 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<section id="login">
+  <h1>Bulk Upload</h1><p>Log masuk guna akaun admin.</p>
+  <label for="email">Email</label><input id="email" type="email" autocomplete="email">
+  <label for="pass">Password</label><input id="pass" type="password" autocomplete="current-password">
+  <button id="btnLogin">Masuk</button><div class="msg err" id="loginMsg"></div>
+</section>
+
+<div id="app" class="hide">
+  <h1>Bulk Upload Kasut</h1>
+  <p>Kerja kau disimpan dalam browser ni. Tiada apa berubah di website sampai kau tekan Terbitkan di langkah 6.</p>
+
+  <section>
+    <h2>1. Pilih folder gambar</h2>
+    <p>Satu folder untuk satu model, satu gambar untuk satu warna. Contoh: GAMBAR KASUT / Adidas Samba / gambar1.jpg</p>
+    <input type="file" id="folder" webkitdirectory multiple>
+    <div class="msg" id="folderMsg"></div>
+  </section>
+
+  <section>
+    <h2>2. Kecilkan & upload ke Cloudinary</h2>
+    <div class="row">
+      <div><label for="cloud">Cloud name</label><input id="cloud" autocomplete="off"></div>
+      <div><label for="preset">Upload preset (unsigned)</label><input id="preset" autocomplete="off"></div>
+    </div>
+    <button id="btnUpload">Mula upload</button>
+    <progress id="upProg" class="hide" value="0"></progress>
+    <div class="msg" id="upMsg"></div>
+  </section>
+
+  <section>
+    <h2>3. Warna</h2>
+    <p>Muat turun helaian gambar, hantar kepada Claude, lepas tu tampal senarai yang dia bagi. Contoh baris: 12 = Black White</p>
+    <button class="alt" id="btnSheets">Muat turun helaian gambar</button>
+    <textarea id="colorText" rows="5" style="margin:10px 0" placeholder="1 = Black White&#10;2 = Cream Green" aria-label="Senarai warna"></textarea>
+    <button id="btnColors">Guna senarai warna</button>
+    <div class="msg" id="colorMsg"></div>
+  </section>
+
+  <section>
+    <h2>4. Maklumat setiap model</h2>
+    <p>Harga dan stok di sini diguna untuk semua warna dalam model tu. Stok ditulis sebagai saiz=jumlah, contoh: 40=1 41=2 42=1</p>
+    <div class="scroll"><table><thead><tr><th>Folder</th><th>Brand</th><th>Model</th><th>Kod brand</th><th>Kod model</th><th>Asal RM</th><th>Retail RM</th><th>50 pcs RM</th><th>100 pcs RM</th><th>Stok ikut saiz</th></tr></thead><tbody id="models"></tbody></table></div>
+  </section>
+
+  <section>
+    <h2>5. Semak setiap kasut</h2>
+    <p>Isi stok di sini cuma untuk kasut yang berbeza daripada modelnya.</p>
+    <div class="scroll"><table><thead><tr><th>No.</th><th>Gambar</th><th>Kod</th><th>Model</th><th>Warna</th><th>Stok sendiri</th><th>Status</th><th></th></tr></thead><tbody id="items"></tbody></table></div>
+  </section>
+
+  <section>
+    <h2>6. Terbitkan</h2>
+    <p id="nowInfo"></p>
+    <p><label style="display:inline;font-size:15px;color:var(--text)"><input type="radio" name="mode" value="replace" checked> Ganti semua: padam semua produk lama, masukkan yang baru</label><br>
+    <label style="display:inline;font-size:15px;color:var(--text)"><input type="radio" name="mode" value="add"> Tambah saja: produk lama kekal</label></p>
+    <p>Buat masa tiada live dan tiada orang tengah order. Ini mengubah matbundle.com dan abebundlestore.com serentak.</p>
+    <div class="row"><button class="alt" id="btnBackup">Muat turun backup</button><button id="btnPublish">Terbitkan</button></div>
+    <div class="msg" id="pubMsg"></div>
+  </section>
+
+  <section>
+    <h2>Pulihkan daripada backup</h2>
+    <p>Kembalikan semua produk seperti dalam fail backup. Produk semasa akan diganti.</p>
+    <input type="file" id="restoreFile" accept=".json" aria-label="Fail backup"><div class="msg" id="resMsg"></div>
+  </section>
+</div>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-app.js";
+import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-auth.js";
+import { getDatabase, ref, onValue, get, set, update, push } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-database.js";
+
+const app = initializeApp({
+  apiKey: "AIzaSyCa-5_X-z0RMT_Oxz78gTvLWY9Z9_id6Zw",
+  authDomain: "kasut-stock.firebaseapp.com",
+  databaseURL: "https://kasut-stock-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "kasut-stock",
+  storageBucket: "kasut-stock.firebasestorage.app",
+  messagingSenderId: "638253856204",
+  appId: "1:638253856204:web:f71aace581261ecaf15969"
+});
+const auth = getAuth(app), db = getDatabase(app);
+const SIZES = ['36','37','38','39','40','41','42','43','44','45'];
+const MAX_PX = 800, QUALITY = 0.8, PARALLEL = 4, PER_SHEET = 36;
+const KEY = 'bulk_upload_v1';
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#'+c.charCodeAt(0)+';');
+const say = (id, text, type) => { $(id).textContent = text; $(id).className = 'msg '+(type||''); };
+
+let live = {}, liveLoaded = false, email = '';
+// items: path -> {n, folder, url, color, sizes}; models: folder -> {...}. Numbers never change once given.
+let state = { items: {}, models: {}, cloud: '', preset: '' };
+try { state = Object.assign(state, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
+const save = () => localStorage.setItem(KEY, JSON.stringify(state));
+const files = new Map(); // path -> File, only while the page is open
+const list = () => Object.entries(state.items).map(([path, i]) => ({ path, ...i })).sort((a, b) => a.n - b.n);
+
+// ─── AUTH ────────────────────────────────────────────────
+$('btnLogin').onclick = async () => {
+  try { await signInWithEmailAndPassword(auth, $('email').value.trim(), $('pass').value); }
+  catch (e) { say('loginMsg', 'Tak dapat log masuk: '+(e.code || e.message), 'err'); }
+};
+$('pass').onkeydown = e => { if (e.key === 'Enter') $('btnLogin').click(); };
+onAuthStateChanged(auth, async user => {
+  $('app').classList.add('hide'); $('login').classList.remove('hide');
+  if (!user) return;
+  try {
+    const u = (await get(ref(db, 'users/'+user.uid))).val();
+    if (!u || u.role !== 'admin') { await signOut(auth); say('loginMsg', 'Page ini untuk admin sahaja.', 'err'); return; }
+  } catch (e) { say('loginMsg', 'Tak dapat semak akaun: '+e.message, 'err'); return; }
+  email = user.email;
+  $('login').classList.add('hide'); $('app').classList.remove('hide');
+  $('cloud').value = state.cloud; $('preset').value = state.preset;
+  onValue(ref(db, 'products'), s => {
+    live = s.val() || {}; liveLoaded = true;
+    $('nowInfo').textContent = 'Sekarang ada '+Object.keys(live).length+' produk dalam website.';
+    render();
+  });
+});
+
+// ─── 1. FOLDER ───────────────────────────────────────────
+const titleCase = s => s.replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/\S+/g, w => w === w.toLowerCase() || (w === w.toUpperCase() && w.length > 3) ? w[0].toUpperCase()+w.slice(1).toLowerCase() : w);
+const letters = s => s.toUpperCase().replace(/[^A-Z0-9 ]/g, '');
+const code2 = s => { const w = letters(s).split(' ').filter(Boolean); return ((w.length > 1 ? w[0][0]+w[1][0] : (w[0] || 'XX').slice(0, 2))+'X').slice(0, 2); };
+const TWO_WORD_BRANDS = ['new balance', 'onitsuka tiger', 'under armour', 'air jordan', 'the north face'];
+
+function newModel(folder) {
+  const parts = folder.split('/');
+  const name = titleCase(parts[parts.length - 1]);
+  let brand, model;
+  if (parts.length > 1) { brand = titleCase(parts[parts.length - 2]); model = name.toLowerCase().startsWith(brand.toLowerCase()+' ') ? name.slice(brand.length + 1) : name; }
+  else {
+    const two = TWO_WORD_BRANDS.find(b => name.toLowerCase().startsWith(b+' '));
+    const cut = two ? two.length : name.indexOf(' ');
+    brand = cut > 0 ? name.slice(0, cut) : name; model = cut > 0 ? name.slice(cut + 1) : name;
+  }
+  const bc = code2(brand), used = new Set(Object.values(state.models).filter(m => m.bc === bc).map(m => m.mc));
+  let mc = code2(model); const chars = '23456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  for (let i = 0; used.has(mc) && i < chars.length; i++) mc = mc[0]+chars[i];
+  return { brand, model, bc, mc, orig: '', retail: '', b50: '', b100: '', sizes: '' };
+}
+
+$('folder').onchange = e => {
+  const pics = [...e.target.files].filter(f => /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif)$/i.test(f.name) && !f.name.startsWith('.'));
+  const loose = [];
+  let next = Math.max(0, ...Object.values(state.items).map(i => i.n)) + 1, added = 0;
+  pics.sort((a, b) => a.webkitRelativePath.localeCompare(b.webkitRelativePath, undefined, { numeric: true }));
+  for (const f of pics) {
+    const parts = f.webkitRelativePath.split('/').slice(1); // drop the chosen folder itself
+    if (parts.length < 2) { loose.push(f.name); continue; }
+    const path = parts.join('/'), folder = parts.slice(0, -1).join('/');
+    files.set(path, f);
+    if (!state.models[folder]) state.models[folder] = newModel(folder);
+    if (!state.items[path]) { state.items[path] = { n: next++, folder, url: '', color: '', sizes: '' }; added++; }
+  }
+  save(); render();
+  say('folderMsg', pics.length - loose.length+' gambar dalam '+new Set(list().map(i => i.folder)).size+' model. '+added+' baru.'+
+    (loose.length ? '\n'+loose.length+' gambar dilangkau sebab tak berada dalam folder model: '+loose.slice(0, 5).join(', ') : ''), loose.length ? 'err' : 'ok');
+};
+
+// ─── 2. SHRINK + UPLOAD ──────────────────────────────────
+async function shrink(file, max = MAX_PX) {
+  const bmp = await createImageBitmap(file); // applies phone rotation
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  const x = c.getContext('2d'); x.imageSmoothingQuality = 'high';
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
+  const blob = type => new Promise(r => c.toBlob(r, type, QUALITY));
+  let b = await blob('image/webp');
+  if (!b || b.type !== 'image/webp') b = await blob('image/jpeg'); // Safari can't write WebP
+  return b;
+}
+async function send(blob) {
+  for (let t = 0; ; t++) {
+    try {
+      const fd = new FormData(); fd.append('file', blob, 'kasut'); fd.append('upload_preset', state.preset);
+      const r = await fetch('https://api.cloudinary.com/v1_1/'+encodeURIComponent(state.cloud)+'/image/upload', { method: 'POST', body: fd });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.secure_url) return j.secure_url;
+      const err = new Error((j.error && j.error.message) || 'HTTP '+r.status); err.fatal = r.status >= 400 && r.status < 500; throw err;
+    } catch (e) { if (e.fatal || t >= 2) throw e; await new Promise(r => setTimeout(r, 1500 * (t + 1))); }
+  }
+}
+$('btnUpload').onclick = async () => {
+  state.cloud = $('cloud').value.trim(); state.preset = $('preset').value.trim(); save();
+  if (!state.cloud || !state.preset) return say('upMsg', 'Isi Cloud name dan Upload preset dulu.', 'err');
+  const todo = list().filter(i => !i.url), queue = todo.filter(i => files.has(i.path));
+  if (!queue.length) return say('upMsg', todo.length ? 'Pilih folder gambar semula di langkah 1, lepas tu cuba lagi.' : 'Semua gambar dah diupload.', todo.length ? 'err' : 'ok');
+  $('btnUpload').disabled = true; $('upProg').classList.remove('hide'); $('upProg').max = queue.length; $('upProg').value = 0;
+  const total = queue.length, failed = []; let done = 0, before = 0, after = 0, stop = '';
+  const worker = async () => {
+    while (queue.length && !stop) {
+      const i = queue.shift(), f = files.get(i.path);
+      try {
+        const b = await shrink(f).catch(() => { throw new Error('gambar tak boleh dibaca (HEIC? tukar ke JPG)'); });
+        const url = await send(b);
+        if (state.items[i.path]) state.items[i.path].url = url;
+        before += f.size; after += b.size; save();
+      } catch (e) { failed.push(i.path+': '+e.message); if (e.fatal) stop = e.message; }
+      $('upProg').value = ++done;
+      say('upMsg', done+' / '+total);
+    }
+  };
+  await Promise.all(Array.from({ length: PARALLEL }, worker));
+  $('btnUpload').disabled = false; render();
+  const mb = n => (n / 1048576).toFixed(1)+' MB';
+  say('upMsg', (stop ? 'Berhenti, Cloudinary menolak: '+stop+'\n' : '')+(done - failed.length)+' gambar siap'+(after ? ' ('+mb(before)+' jadi '+mb(after)+')' : '')+
+    (failed.length ? '\n'+failed.length+' gagal. Tekan Mula upload untuk cuba semula.\n'+failed.slice(0, 8).join('\n') : ''), failed.length ? 'err' : 'ok');
+};
+
+// ─── 3. COLOURS ──────────────────────────────────────────
+function download(blob, name) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+$('btnSheets').onclick = async () => {
+  const all = list().filter(i => files.has(i.path) || i.url);
+  if (!all.length) return say('colorMsg', 'Pilih folder gambar dulu di langkah 1.', 'err');
+  $('btnSheets').disabled = true; const bad = [];
+  const S = 300, H = 40, COLS = 6, pages = Math.ceil(all.length / PER_SHEET);
+  for (let p = 0; p < pages; p++) {
+    say('colorMsg', 'Menyediakan helaian '+(p + 1)+' / '+pages);
+    const part = all.slice(p * PER_SHEET, (p + 1) * PER_SHEET);
+    const c = document.createElement('canvas'); c.width = COLS * S; c.height = Math.ceil(part.length / COLS) * (S + H);
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    for (let k = 0; k < part.length; k++) {
+      const i = part[k], X = (k % COLS) * S, Y = Math.floor(k / COLS) * (S + H);
+      try {
+        const src = files.get(i.path) || await (await fetch(i.url)).blob();
+        const b = await createImageBitmap(src), z = Math.min((S - 8) / b.width, (S - 4) / b.height);
+        x.drawImage(b, X + (S - b.width * z) / 2, Y + H + (S - b.height * z) / 2, b.width * z, b.height * z); b.close();
+      } catch (e) { bad.push(i.path); }
+      x.fillStyle = '#000'; x.fillRect(X, Y, S - 2, H);
+      x.fillStyle = '#fff'; x.font = 'bold 28px sans-serif'; x.fillText(i.n, X + 8, Y + 30);
+      x.font = '16px sans-serif'; x.fillText(i.folder.split('/').pop().slice(0, 24), X + 74, Y + 27);
+    }
+    download(await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85)), 'helaian-'+String(p + 1).padStart(2, '0')+'.jpg');
+    await new Promise(r => setTimeout(r, 500));
+  }
+  $('btnSheets').disabled = false;
+  say('colorMsg', pages+' helaian dimuat turun. Kalau Chrome tanya, benarkan muat turun berbilang fail.'+(bad.length ? '\nTak boleh dibaca: '+bad.slice(0, 8).join(', ') : ''), bad.length ? 'err' : 'ok');
+};
+$('btnColors').onclick = () => {
+  const byN = {}; for (const [path, i] of Object.entries(state.items)) byN[i.n] = path;
+  let ok = 0; const bad = [];
+  for (const line of $('colorText').value.split('\n')) {
+    if (!line.trim()) continue;
+    const m = line.match(/^\s*(\d+)\s*[=:.\t-]\s*(.+?)\s*$/);
+    if (m && byN[m[1]]) { state.items[byN[m[1]]].color = m[2]; ok++; } else bad.push(line.trim());
+  }
+  save(); render();
+  say('colorMsg', ok+' warna diisi.'+(bad.length ? '\nBaris tak difahami: '+bad.slice(0, 5).join(' | ') : ''), bad.length ? 'err' : 'ok');
+};
+
+// ─── 4–5. TABLES ─────────────────────────────────────────
+function parseSizes(text) { // "40=1 41=2" -> {ok, sizes, total}
+  const sizes = Object.fromEntries(SIZES.map(s => [s, 0])); let total = 0;
+  const t = String(text || '').replace(/\s*[=:]\s*/g, '=').trim();
+  if (!t) return { ok: false, sizes, total };
+  for (const tok of t.split(/[\s,;]+/).filter(Boolean)) {
+    const m = tok.match(/^(\d+)=(\d+)$/);
+    if (!m || !SIZES.includes(m[1])) return { ok: false, bad: tok, sizes, total };
+    sizes[m[1]] = +m[2];
+  }
+  total = Object.values(sizes).reduce((a, b) => a + b, 0);
+  return { ok: true, sizes, total };
+}
+const CC = { BLACK:'BK', WHITE:'WH', GREY:'GY', GRAY:'GY', RED:'RD', BLUE:'BL', NAVY:'NV', GREEN:'GN', PINK:'PK', YELLOW:'YL', ORANGE:'OR', PURPLE:'PP', CREAM:'CR', BROWN:'BR', SILVER:'SV', GOLD:'GD', BEIGE:'BG' };
+function colorCode(c) {
+  const w = letters(c).split(' ').filter(Boolean); if (!w.length) return '';
+  return ((CC[w[0]] || w[0].slice(0, 2)).padEnd(2, 'X')+(w[1] ? w[1][0] : 'X')).slice(0, 3);
+}
+const mode = () => document.querySelector('input[name=mode]:checked').value;
+function build() { // everything ready to publish, plus what is still missing
+  const taken = new Set(mode() === 'add' ? Object.values(live).map(p => p && p.code) : []);
+  const chars = '23456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  return list().map(i => {
+    const m = state.models[i.folder], miss = [];
+    let cc = colorCode(i.color), base = m.bc+'-'+m.mc+'-', code = '';
+    if (!i.url) miss.push('gambar');
+    if (!i.color) miss.push('warna');
+    if (!m.brand || !m.model || m.bc.length !== 2 || m.mc.length !== 2) miss.push('model/kod');
+    if (!(parseFloat(m.retail) > 0)) miss.push('harga');
+    const sz = parseSizes(i.sizes || m.sizes);
+    if (!sz.ok) miss.push(sz.bad ? 'stok salah: '+sz.bad : 'stok');
+    if (cc) {
+      for (const p2 of [cc.slice(0, 2), cc[0]]) { // BKW, BK2.. then B22..
+        const tries = p2.length === 2 ? [cc, ...[...chars].map(c => p2+c)] : [...chars].flatMap(a => [...chars].map(b => p2+a+b));
+        code = tries.map(t => base+t).find(t => !taken.has(t)) || ''; if (code) break;
+      }
+      taken.add(code);
+    }
+    return { i, miss, code, data: { code, name: [m.brand, m.model, i.color].join(' '), brand: m.brand, model: m.model, color: i.color, image: i.url,
+      priceOriginal: m.orig, priceRetail: m.retail, priceBorong50: m.b50, priceBorong100: m.b100, status: 'live', sizes: sz.sizes } };
+  });
+}
+function render() {
+  const f = (k, v, folder, wide, max) => '<td><input'+(wide ? ' class="wide"' : '')+(max ? ' maxlength="'+max+'"' : '')+' data-m="'+esc(folder)+'" data-k="'+k+'" value="'+esc(v)+'" aria-label="'+k+'"></td>';
+  const folders = [...new Set(list().map(i => i.folder))];
+  $('models').innerHTML = folders.map(d => { const m = state.models[d];
+    return '<tr><td>'+esc(d)+'</td>'+f('brand', m.brand, d, 1)+f('model', m.model, d, 1)+f('bc', m.bc, d, 0, 2)+f('mc', m.mc, d, 0, 2)+f('orig', m.orig, d)+f('retail', m.retail, d)+f('b50', m.b50, d)+f('b100', m.b100, d)+f('sizes', m.sizes, d, 1)+'</tr>'; }).join('') || '<tr><td colspan="10">Belum ada folder.</td></tr>';
+  $('items').innerHTML = build().map(b => '<tr><td>'+b.i.n+'</td><td>'+(b.i.url ? '<img loading="lazy" alt="" src="'+esc(b.i.url)+'">' : '—')+'</td><td data-code="'+b.i.n+'"></td><td data-model="'+b.i.n+'"></td>'+
+    '<td><input class="wide" data-p="'+esc(b.i.path)+'" data-k="color" value="'+esc(b.i.color)+'" aria-label="warna"></td><td><input class="wide" data-p="'+esc(b.i.path)+'" data-k="sizes" value="'+esc(b.i.sizes)+'" aria-label="stok"></td>'+
+    '<td data-st="'+b.i.n+'"></td><td><button class="alt" data-del="'+esc(b.i.path)+'" aria-label="Buang">✕</button></td></tr>').join('') || '<tr><td colspan="8">Belum ada gambar.</td></tr>';
+  refresh();
+}
+function refresh() { // update computed cells without touching the inputs being typed in
+  const q = {}; document.querySelectorAll('[data-code],[data-model],[data-st]').forEach(td => { const [k, n] = Object.entries(td.dataset)[0]; q[k+n] = td; });
+  for (const b of build()) {
+    if (!q['code'+b.i.n]) continue;
+    q['code'+b.i.n].textContent = b.code || '—'; q['model'+b.i.n].textContent = b.data.brand+' '+b.data.model;
+    q['st'+b.i.n].textContent = b.miss.length ? 'Belum: '+b.miss.join(', ') : 'Sedia'; q['st'+b.i.n].style.color = b.miss.length ? '#ff8080' : 'var(--green)';
+  }
+}
+document.addEventListener('input', e => {
+  const d = e.target.dataset; if (!d || !d.k) return;
+  let v = e.target.value.trim();
+  if (d.k === 'bc' || d.k === 'mc') { v = v.toUpperCase().replace(/[^A-Z0-9]/g, ''); e.target.value = v; }
+  if (d.m !== undefined) state.models[d.m][d.k] = v; else if (d.p !== undefined) state.items[d.p][d.k] = v;
+  save(); refresh();
+});
+document.addEventListener('click', e => {
+  const p = e.target.dataset && e.target.dataset.del; if (p === undefined) return;
+  if (confirm('Buang kasut ni dari senarai?')) { delete state.items[p]; files.delete(p); save(); render(); }
+});
+document.querySelectorAll('input[name=mode]').forEach(r => r.onchange = refresh);
+
+// ─── 6. PUBLISH ──────────────────────────────────────────
+const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+async function backup() {
+  const now = (await get(ref(db, 'products'))).val() || {}; // fresh from the server
+  download(new Blob([JSON.stringify({ type: 'kasut-backup', at: Date.now(), products: now }, null, 1)], { type: 'application/json' }), 'backup-produk-'+stamp()+'.json');
+  return now;
+}
+$('btnBackup').onclick = async () => { try { const n = await backup(); say('pubMsg', Object.keys(n).length+' produk disimpan dalam folder Downloads.', 'ok'); } catch (e) { say('pubMsg', 'Backup gagal: '+e.message, 'err'); } };
+$('btnPublish').onclick = async () => {
+  const rows = build(), bad = rows.filter(r => r.miss.length), replace = mode() === 'replace';
+  if (!liveLoaded) return say('pubMsg', 'Tunggu, data website belum dimuatkan.', 'err');
+  if (!rows.length) return say('pubMsg', 'Belum ada kasut.', 'err');
+  if (bad.length) return say('pubMsg', bad.length+' kasut belum lengkap. Tengok No. '+bad.slice(0, 15).map(b => b.i.n).join(', ')+' di langkah 5.', 'err');
+  $('btnPublish').disabled = true;
+  try {
+    const now = await backup(), old = Object.keys(now);
+    const word = replace ? 'GANTI' : 'TAMBAH';
+    const typed = prompt((replace ? old.length+' produk lama akan DIPADAM dan '+rows.length+' kasut baru dimasukkan.' : rows.length+' kasut baru akan ditambah.')+
+      '\n\nPastikan fail backup dah ada dalam Downloads.\nTaip '+word+' untuk teruskan:');
+    if ((typed || '').trim().toUpperCase() !== word) return say('pubMsg', 'Dibatalkan. Tiada apa berubah.', '');
+    const upd = {}; if (replace) old.forEach(k => { upd[k] = null; });
+    rows.forEach(r => { upd[push(ref(db, 'products')).key] = { ...r.data, createdAt: Date.now(), updatedAt: Date.now() }; });
+    await update(ref(db, 'products'), upd); // one write: all of it lands or none of it
+    push(ref(db, 'activity'), { user: email, product: 'BULK '+word, size: '-', delta: rows.length, newVal: rows.length, time: Date.now() }).catch(() => {});
+    state.items = {}; state.models = {}; files.clear(); $('folder').value = ''; save(); render(); // so a second press can't add them twice
+    say('pubMsg', rows.length+' kasut dah masuk ke dua-dua website.', 'ok');
+  } catch (e) { say('pubMsg', 'Gagal, tiada apa berubah: '+e.message, 'err'); }
+  finally { $('btnPublish').disabled = false; }
+};
+$('restoreFile').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const j = JSON.parse(await f.text());
+    if (j.type !== 'kasut-backup' || !j.products) throw new Error('bukan fail backup dari page ini');
+    const n = Object.keys(j.products).length; if (!n) throw new Error('backup ini kosong');
+    if ((prompt('Produk sekarang akan diganti dengan '+n+' produk dari backup '+new Date(j.at).toLocaleString('ms-MY')+'.\nTaip PULIH untuk teruskan:') || '').trim().toUpperCase() !== 'PULIH') return say('resMsg', 'Dibatalkan.', '');
+    await backup(); await set(ref(db, 'products'), j.products);
+    say('resMsg', n+' produk dipulihkan.', 'ok');
+  } catch (err) { say('resMsg', 'Gagal: '+err.message, 'err'); }
+};
+</script>
+</body>
+</html>

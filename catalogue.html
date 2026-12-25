@@ -389,7 +389,7 @@ window.renderProducts = function() {
     var sizeKeys=Object.keys(sizes).sort(function(a,b){return parseFloat(a)-parseFloat(b);});
 
     var imgUrl=p.image||'';
-    var imgHtml=imgUrl?'<img src="'+imgUrl+'" alt="'+p.name+'" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'flex\'">':'';
+    var imgHtml=imgUrl?'<img loading="lazy" src="'+imgUrl+'" alt="'+p.name+'" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'flex\'">':'';
     var fallback='<div class="card-img-fallback"'+(imgUrl?' style="display:none"':'')+'>👟</div>';
 
     var overlay='';

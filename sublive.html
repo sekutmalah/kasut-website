@@ -682,7 +682,7 @@ window.renderProducts = function() {
     var sublivePrice=retailPrice>0?retailPrice-SUBLIVE_DISCOUNT:0;
 
     var imgUrl=p.image||'';
-    var imgHtml=imgUrl?'<img class="pitem-img" src="'+imgUrl+'" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'flex\'">':'';
+    var imgHtml=imgUrl?'<img loading="lazy" class="pitem-img" src="'+imgUrl+'" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'flex\'">':'';
     var fallback='<div class="pitem-img-placeholder"'+(imgUrl?' style="display:none"':'')+'>👟</div>';
 
     var sizeBtns='';

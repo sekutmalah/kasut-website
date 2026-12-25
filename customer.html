@@ -381,7 +381,7 @@ window.renderProducts = function() {
     var sizeKeys=Object.keys(sizes).sort(function(a,b){return parseFloat(a)-parseFloat(b);});
 
     var imgUrl=p.image||'';
-    var imgHtml=imgUrl?'<img src="'+imgUrl+'" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'flex\'">':'';
+    var imgHtml=imgUrl?'<img loading="lazy" src="'+imgUrl+'" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'flex\'">':'';
     var fallback='<div class="card-img-fallback"'+(imgUrl?' style="display:none"':'')+'>👟</div>';
     var overlay=isSoon?'<div class="card-overlay overlay-soon"><div class="overlay-tag tag-soon">COMING SOON</div></div>':isOut?'<div class="card-overlay overlay-sold"><div class="overlay-tag tag-sold">SOLD OUT</div></div>':'';
     var soonStrip=isSoon?'<div class="soon-strip">🚢 ARRIVING SOON</div>':'';
