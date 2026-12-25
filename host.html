@@ -229,7 +229,7 @@
     </div>
     <div class="field">
       <label>Password</label>
-      <input type="password" id="loginPass" placeholder="········" autocomplete="current-password">
+      <input type="password" id="loginPass" placeholder="••••••••" autocomplete="current-password">
     </div>
     <button class="btn-login" onclick="doLogin()">LOG IN</button>
     <div class="login-err" id="loginErr">Email atau password salah.</div>
@@ -270,7 +270,7 @@
             <option value="">Semua Warna</option>
           </select>
           <div class="filter-actions">
-            <button class="btn-clear" onclick="clearFilters()">&#10005; Reset</button>
+            <button class="btn-clear" onclick="clearFilters()">✕ Reset</button>
             <button class="btn-add" id="btnAddProduct" onclick="openAddModal()" style="display:none">＋ Add</button>
           </div>
         </div>
@@ -477,7 +477,7 @@
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, createUserWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-auth.js";
-import { getDatabase, ref, onValue, set, update, remove, push, get } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-database.js";
+import { getDatabase, ref, onValue, set, update, remove, push, get, runTransaction } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-database.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCa-5_X-z0RMT_Oxz78gTvLWY9Z9_id6Zw",
@@ -499,11 +499,12 @@ let currentUser = null;
 let isAdmin = false;
 let currentRole = '';
 let selectedSize = '';
-let selectedStatus = 'all';
-let expandedCards = {};
-let hostDeductions = {};
+let selectedStatus = 'all'; // Status filter: all | instock | low | out | soon
+let expandedCards = {}; // Track which cards have ± controls expanded (survives re-render)
+let editOpenedSizes = {}; // Sizes as they were when the edit modal opened
+let hostDeductions = {}; // Track what host deducted this session
 
-// ─── AUTH ────────────────────────────────────────────
+// ─── AUTH ────────────────────────────────────────────────
 window.doLogin = async function() {
   var email = document.getElementById('loginEmail').value.trim();
   var pass = document.getElementById('loginPass').value;
@@ -521,6 +522,7 @@ onAuthStateChanged(auth, async function(user) {
     var ud = snap.val();
     var role = ud ? ud.role : 'host';
 
+    // Block sublive & borong users
     if (role === 'sublive' || role === 'borong') {
       showToast('Akaun ini tiada akses host panel.', 'red');
       signOut(auth); return;
@@ -534,10 +536,12 @@ onAuthStateChanged(auth, async function(user) {
     document.getElementById('loginScreen').style.display = 'none';
     document.getElementById('app').style.display = 'block';
 
+    // Admin — full access
     if (isAdmin) {
       document.getElementById('usersTab').style.display = 'block';
       document.getElementById('btnAddProduct').style.display = 'block';
     }
+    // Admin Bos — boleh add product, add host & borong user, tengok borong orders
     if (isAdminBos) {
       document.getElementById('btnAddProduct').style.display = 'block';
       document.getElementById('usersTab').style.display = 'block';
@@ -557,7 +561,7 @@ onAuthStateChanged(auth, async function(user) {
   }
 });
 
-// ─── SIZE FILTER CHIPS ───────────────────────────────────────
+// ─── SIZE FILTER CHIPS ───────────────────────────────────
 function buildSizeFilterChips() {
   var wrap = document.getElementById('sizeFilterWrap');
   var allSizes = ['36','37','38','39','40','41','42','43','44','45'];
@@ -578,7 +582,7 @@ window.toggleSizeFilter = function(sz) {
   renderProducts();
 };
 
-// ─── STATUS FILTER CHIPS ───────────────────────────────────────
+// ─── STATUS FILTER CHIPS ─────────────────────────────────
 function buildStatusFilterChips() {
   var wrap = document.getElementById('statusFilterWrap');
   if (!wrap) return;
@@ -590,7 +594,7 @@ function buildStatusFilterChips() {
     {v:'soon',    label:'🔵 Coming Soon',  cls:'s-soon'}
   ];
   wrap.innerHTML = opts.map(function(o){
-    return '<div class="status-chip '+o.cls+(selectedStatus===o.v?' active':''+'" onclick="setStatusFilter(\''+o.v+'\')">')+o.label+'</div>';
+    return '<div class="status-chip '+o.cls+(selectedStatus===o.v?' active':'')+'" onclick="setStatusFilter(\''+o.v+'\')">'+o.label+'</div>';
   }).join('');
 }
 
@@ -600,13 +604,13 @@ window.setStatusFilter = function(v) {
   renderProducts();
 };
 
-// ─── EXPAND/COLLAPSE ADJUST CONTROLS ─────────────────────────
+// ─── EXPAND/COLLAPSE ADJUST CONTROLS ─────────────────────
 window.toggleCardAdjust = function(pid) {
   expandedCards[pid] = !expandedCards[pid];
   renderProducts();
 };
 
-// ─── CASCADE FILTERS ───────────────────────────────────────────
+// ─── CASCADE FILTERS ─────────────────────────────────────
 function updateBrandFilter() {
   var brands = new Set();
   Object.values(products).forEach(function(p){ if(p.brand) brands.add(p.brand); });
@@ -623,6 +627,7 @@ window.onBrandChange = function() {
   var modelSel = document.getElementById('filterModel');
   var colorSel = document.getElementById('filterColor');
 
+  // Reset model & color
   modelSel.innerHTML = '<option value="">Semua Model</option>';
   colorSel.innerHTML = '<option value="">Semua Warna</option>';
   colorSel.disabled = true;
@@ -633,6 +638,7 @@ window.onBrandChange = function() {
     return;
   }
 
+  // Get models for this brand
   var models = new Set();
   Object.values(products).forEach(function(p){
     if (p.brand === brand && p.model) models.add(p.model);
@@ -657,6 +663,7 @@ window.onModelChange = function() {
     return;
   }
 
+  // Get colors for this brand + model
   var colors = new Set();
   Object.values(products).forEach(function(p){
     if (p.brand === brand && p.model === model && p.color) colors.add(p.color);
@@ -684,7 +691,7 @@ window.clearFilters = function() {
   renderProducts();
 };
 
-// ─── RENDER ──────────────────────────────────────────────────
+// ─── RENDER ──────────────────────────────────────────────
 window.renderProducts = function() {
   var grid = document.getElementById('productGrid');
   var q = (document.getElementById('searchInput').value||'').toLowerCase();
@@ -705,6 +712,7 @@ window.renderProducts = function() {
       var inModel = (p.model||'').toLowerCase().includes(q);
       if (!inCode && !inName && !inBrand && !inModel) return false;
     }
+    // Status filter
     if (selectedStatus && selectedStatus !== 'all') {
       var tot = p.sizes ? Object.values(p.sizes).reduce(function(a,b){return a+(b||0);},0) : 0;
       var soon = p.status === 'coming_soon';
@@ -713,6 +721,7 @@ window.renderProducts = function() {
       if (selectedStatus === 'out'     && (soon || tot !== 0)) return false;
       if (selectedStatus === 'soon'    && !soon) return false;
     }
+    // Size filter — bypass brand/model/color but filter by size availability
     if (selectedSize) {
       var sizeStock = p.sizes && p.sizes[selectedSize] ? p.sizes[selectedSize] : 0;
       if (sizeStock <= 0) return false;
@@ -732,7 +741,7 @@ window.renderProducts = function() {
   document.getElementById('stockCount').textContent = keys.length+' produk'+(selectedSize?' • Saiz '+selectedSize+' ada stok':'');
 
   if (!keys.length) {
-    grid.innerHTML = '<div class="empty-state"><div style="font-size:40px;margin-bottom:12px">💟</div><p>Tiada produk dijumpai.</p></div>';
+    grid.innerHTML = '<div class="empty-state"><div style="font-size:40px;margin-bottom:12px">👟</div><p>Tiada produk dijumpai.</p></div>';
     return;
   }
 
@@ -749,10 +758,11 @@ window.renderProducts = function() {
 
     var imgUrl = p.image||'';
     var imgHtml = imgUrl ? '<img class="card-img" src="'+imgUrl+'" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'flex\'">' : '';
-    var fallback = '<div class="card-img-placeholder"'+(imgUrl?' style="display:none"':'')+'>💟</div>';
+    var fallback = '<div class="card-img-placeholder"'+(imgUrl?' style="display:none"':'')+'>👟</div>';
 
     var isExpanded = !!expandedCards[k];
 
+    // Compact pills — always visible for fast at-a-glance scan during live
     var pills = '';
     for (var s=0; s<sizeKeys.length; s++) {
       var psz = sizeKeys[s];
@@ -762,6 +772,7 @@ window.renderProducts = function() {
       pills += '<span class="size-pill '+pcls+phl+'"><span class="pz">'+psz+'</span><span class="pq">'+(isSoon?'·':pq)+'</span></span>';
     }
 
+    // Expandable ± controls (hidden until host taps Adjust)
     var sizeRows = '';
     for (var s=0; s<sizeKeys.length; s++) {
       var sz = sizeKeys[s];
@@ -791,8 +802,10 @@ window.renderProducts = function() {
       '<button class="btn-del" onclick="deleteProduct(\''+k+'\')">🗑</button>'+
       '</div>' : '';
 
+    // Coming soon items can't be adjusted — no toggle
     var toggleBtn = isSoon ? '' :
-      '<div class="card-toggle"><button class="btn-toggle" onclick="toggleCardAdjust(\''+k+'\')">'+(isExpanded?'▲ Tutup':'＋ / − Adjust Stok')+'</button></div>';
+      '<div class="card-toggle"><button class="btn-toggle" onclick="toggleCardAdjust(\''+k+'\')">'+
+      (isExpanded?'▲ Tutup':'＋ / − Adjust Stok')+'</button></div>';
 
     html += '<div class="product-card'+(isSoon?' coming-soon':isOut?' out-stock':isLow?' low-stock':'')+'">'+
       '<div class="card-header">'+imgHtml+fallback+
@@ -814,28 +827,48 @@ window.renderProducts = function() {
   grid.innerHTML = html;
 };
 
-// ─── STOCK ADJUST ────────────────────────────────────────────
-window.adjustStock = async function(pid, size, delta) {
-  var cur = (products[pid]&&products[pid].sizes&&products[pid].sizes[size])||0;
+// ─── STOCK (atomic) ──────────────────────────────────────
+// Transactions, so two people selling the same size at once can't overwrite each other.
+async function takeStock(productId, size, qty) {
+  var res = await runTransaction(ref(db,'products/'+productId+'/sizes/'+size), function(cur) {
+    if(cur===null) return null; // not cached yet: server retries with the real value
+    if(cur<qty) return;         // not enough: abort
+    return cur-qty;
+  });
+  return res.committed && res.snapshot.val()!==null;
+}
+async function giveStock(productId, size, qty) {
+  await runTransaction(ref(db,'products/'+productId+'/sizes/'+size), function(cur) {
+    return cur===null ? null : cur+qty; // null: product was deleted, don't recreate it
+  });
+}
 
-  if(delta > 0) {
-    var deducted = (hostDeductions[pid]&&hostDeductions[pid][size])||0;
-    if(deducted <= 0) { showToast('Tak boleh tambah — belum ada deduct untuk saiz ni!','red'); return; }
-    hostDeductions[pid][size] = deducted - 1;
-  } else {
-    if(!hostDeductions[pid]) hostDeductions[pid] = {};
-    hostDeductions[pid][size] = ((hostDeductions[pid]&&hostDeductions[pid][size])||0) + 1;
+// ─── STOCK ADJUST ────────────────────────────────────────
+window.adjustStock = async function(pid, size, delta) {
+  var deducted = (hostDeductions[pid]&&hostDeductions[pid][size])||0;
+  // Only allow add back if previously deducted
+  if(delta > 0 && deducted <= 0) { showToast('Tak boleh tambah — belum ada deduct untuk saiz ni!','red'); return; }
+
+  // Track before the write so fast taps stay in step; undone below if the write fails
+  if(!hostDeductions[pid]) hostDeductions[pid] = {};
+  hostDeductions[pid][size] = deducted - delta;
+  var ok = false, errMsg = 'Stok dah habis — EU '+size;
+  try {
+    if(delta > 0) { await giveStock(pid, size, 1); ok = true; }
+    else ok = await takeStock(pid, size, 1);
+  } catch(e) { errMsg = 'Gagal simpan stok: '+e.message; }
+  if(!ok) {
+    hostDeductions[pid][size] += delta;
+    renderProducts(); showToast(errMsg,'red'); return;
   }
 
-  var nv = Math.max(0, cur+delta);
-  var upd = {}; upd[size]=nv;
-  await update(ref(db,'products/'+pid+'/sizes'), upd);
-  push(ref(db,'activity'), {user:currentUser.email, product:products[pid]&&products[pid].name, size:size, delta:delta, newVal:nv, time:Date.now()});
+  var nv = (products[pid]&&products[pid].sizes&&products[pid].sizes[size])||0;
+  push(ref(db,'activity'), {user:currentUser.email, product:(products[pid]&&products[pid].name)||'', size:size, delta:delta, newVal:nv, time:Date.now()});
   renderProducts();
   showToast(delta>0?'＋1 dikembalikan — EU '+size:'−1 ditolak — EU '+size, delta>0?'green':'red');
 };
 
-// ─── CODE ─────────────────────────────────────────────────────
+// ─── CODE ────────────────────────────────────────────────
 window.updateCode = function() {
   var b = document.getElementById('pBrandCode').value||'??';
   var m = document.getElementById('pModelCode').value||'??';
@@ -843,7 +876,7 @@ window.updateCode = function() {
   document.getElementById('codePreview').textContent = b+'-'+m+'-'+c;
 };
 
-// ─── PRODUCT MODAL ──────────────────────────────────────────────
+// ─── PRODUCT MODAL ───────────────────────────────────────
 window.openAddModal = function() {
   document.getElementById('modalTitle').textContent = 'ADD PRODUCT';
   document.getElementById('editProductId').value = '';
@@ -859,6 +892,7 @@ window.openEditModal = function(id) {
   if (!p) return;
   document.getElementById('modalTitle').textContent = 'EDIT PRODUCT';
   document.getElementById('editProductId').value = id;
+  editOpenedSizes = Object.assign({}, p.sizes||{});
   var parts = (p.code||'--').split('-');
   document.getElementById('pBrandCode').value = parts[0]||'';
   document.getElementById('pModelCode').value = parts[1]||'';
@@ -902,7 +936,21 @@ window.saveProduct = async function() {
     updatedAt: Date.now()
   };
   var id = document.getElementById('editProductId').value;
-  if (id) { await update(ref(db,'products/'+id), data); showToast('Produk dikemaskini!','green'); }
+  if (id) {
+    // Write only the sizes admin changed, as a difference, so sales made while the form was open are kept
+    delete data.sizes;
+    var changed = [];
+    DEFAULT_SIZES.forEach(function(sz){
+      if (editOpenedSizes[sz]===undefined) data['sizes/'+sz] = sizes[sz];
+      else if (sizes[sz]!==editOpenedSizes[sz]) changed.push(sz);
+    });
+    await update(ref(db,'products/'+id), data);
+    await Promise.all(changed.map(function(sz){
+      var diff = sizes[sz]-editOpenedSizes[sz];
+      return runTransaction(ref(db,'products/'+id+'/sizes/'+sz), function(cur){ return Math.max(0,(cur||0)+diff); });
+    }));
+    showToast('Produk dikemaskini!','green');
+  }
   else { data.createdAt=Date.now(); await push(ref(db,'products'), data); showToast('Produk berjaya ditambah!','green'); }
   closeModal('productModal');
 };
@@ -913,14 +961,14 @@ window.deleteProduct = async function(id) {
   showToast('Produk dipadam.','red');
 };
 
-// ─── SIZES EDITOR ──────────────────────────────────────────────
+// ─── SIZES EDITOR ────────────────────────────────────────
 function buildSizesEditor() {
   document.getElementById('sizesEditor').innerHTML = DEFAULT_SIZES.map(function(sz){
     return '<div class="size-edit-item"><label>'+sz+'</label><input type="number" id="sz_'+sz+'" min="0" value="0"></div>';
   }).join('');
 }
 
-// ─── USERS ─────────────────────────────────────────────────────
+// ─── USERS ───────────────────────────────────────────────
 window.switchTab = function(tab, btn) {
   document.querySelectorAll('.tab').forEach(function(t){t.classList.remove('active');});
   btn.classList.add('active');
@@ -934,6 +982,7 @@ async function loadUsers() {
   var data = snap.val()||{};
   var entries = Object.entries(data);
 
+  // Admin bos — only show host & borong users
   if(!isAdmin) {
     entries = entries.filter(function(e){
       return e[1].role === 'host' || e[1].role === 'borong';
@@ -955,6 +1004,7 @@ window.openAddUserModal = function() {
   document.getElementById('borongFields').style.display='none';
   document.getElementById('subliveFields').style.display='none';
 
+  // Hide sublive & admin options for admin_bos
   var roleSelect = document.getElementById('uRole');
   var subliveOption = roleSelect.querySelector('option[value="sublive"]');
   var adminOption = roleSelect.querySelector('option[value="admin"]');
@@ -980,6 +1030,7 @@ window.saveUser = async function() {
   if (!email||!pass) { showToast('Email dan password wajib!','red'); return; }
   if (pass.length<6) { showToast('Password min 6 aksara!','red'); return; }
 
+  // Borong validation
   if (role==='borong') {
     var nama = document.getElementById('uNamaBorong').value.trim();
     var wa = document.getElementById('uWaBorong').value.trim();
@@ -988,6 +1039,7 @@ window.saveUser = async function() {
     if(!nama||!wa||!ref_||!refWa) { showToast('Semua maklumat pemborong wajib diisi!','red'); return; }
   }
 
+  // Sublive validation
   if (role==='sublive') {
     var namaSl = document.getElementById('uNamaSublive').value.trim();
     var waSl = document.getElementById('uWaSublive').value.trim();
@@ -1014,7 +1066,7 @@ window.saveUser = async function() {
   } catch(e) { showToast('Error: '+e.message,'red'); }
 };
 
-// ─── UTILS ─────────────────────────────────────────────────────
+// ─── UTILS ───────────────────────────────────────────────
 window.closeModal = function(id) { document.getElementById(id).classList.remove('open'); };
 window.showToast = function(msg, type) {
   var t = document.getElementById('toast');

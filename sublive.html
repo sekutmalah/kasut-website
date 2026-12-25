@@ -378,7 +378,7 @@
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-auth.js";
-import { getDatabase, ref, onValue, update, push, get } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-database.js";
+import { getDatabase, ref, onValue, update, push, get, runTransaction } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-database.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCa-5_X-z0RMT_Oxz78gTvLWY9Z9_id6Zw",
@@ -443,6 +443,28 @@ onAuthStateChanged(auth, async function(user) {
   }
 });
 
+// ─── STOCK (atomic) ──────────────────────────────────────
+// Transactions, so two people selling the same size at once can't overwrite each other.
+async function takeStock(productId, size, qty) {
+  var res = await runTransaction(ref(db,'products/'+productId+'/sizes/'+size), function(cur) {
+    if(cur===null) return null; // not cached yet: server retries with the real value
+    if(cur<qty) return;         // not enough: abort
+    return cur-qty;
+  });
+  return res.committed && res.snapshot.val()!==null;
+}
+async function giveStock(productId, size, qty) {
+  await runTransaction(ref(db,'products/'+productId+'/sizes/'+size), function(cur) {
+    return cur===null ? null : cur+qty; // null: product was deleted, don't recreate it
+  });
+}
+
+function returnCartStock(oldCart) {
+  Object.values((oldCart&&oldCart.customers)||{}).forEach(function(cust){
+    Object.values(cust.items||{}).forEach(function(item){ if(!item.isSoon) giveStock(item.productId,item.size,item.qty); });
+  });
+}
+
 // ─── CART STORAGE ────────────────────────────────────────
 function saveCartToStorage() {
   if (currentUser) localStorage.setItem('sublive_cart_'+currentUser.uid, JSON.stringify(cart));
@@ -456,6 +478,7 @@ function loadCartFromStorage() {
       if (parsed.createdAt && (Date.now() - parsed.createdAt) < CART_EXPIRY_MS) {
         cart = parsed;
       } else {
+        returnCartStock(parsed); // expired while the page was closed
         localStorage.removeItem('sublive_cart_'+currentUser.uid);
         cart = { customers: {}, createdAt: null };
       }
@@ -542,6 +565,7 @@ function startTimer() {
     if (!cart.createdAt) { document.getElementById('timerDisplay').textContent = '24:00:00'; return; }
     var remaining = CART_EXPIRY_MS - (Date.now() - cart.createdAt);
     if (remaining <= 0) {
+      if (currentUser && localStorage.getItem('sublive_cart_'+currentUser.uid)) returnCartStock(cart);
       cart = { customers: {}, createdAt: null };
       if (currentUser) localStorage.removeItem('sublive_cart_'+currentUser.uid);
       selectedCustomerId = null;
@@ -664,7 +688,7 @@ window.renderProducts = function() {
     var sizeBtns='';
     for(var s=0;s<sizeKeys.length;s++){
       var sz=sizeKeys[s], qty=sizes[sz]||0;
-      var cartKey=k+'_'+sz, inCart=cartCount[cartKey]||0, avail=qty-inCart;
+      var cartKey=k+'_'+sz, inCart=cartCount[cartKey]||0, avail=qty; // qty already excludes what is in the cart
       var btnCls, disabled='', stockLbl;
       if(isSoon){ if(qty<=0) continue; btnCls='soon-btn'; stockLbl='Soon'; }
       else if(avail<=0&&qty<=0){ btnCls='out'; disabled='disabled'; stockLbl='Habis'; }
@@ -729,74 +753,60 @@ window.removeCustomer = function(id) {
   var name=cart.customers[id]&&cart.customers[id].name;
   if(!confirm('Buang '+name+' dari cart?')) return;
   var items=cart.customers[id]&&cart.customers[id].items||{};
-  Object.values(items).forEach(function(item){ if(!item.isSoon) returnStock(item.productId,item.size,item.qty); });
+  Object.values(items).forEach(function(item){ if(!item.isSoon) giveStock(item.productId,item.size,item.qty); });
   delete cart.customers[id];
   if(selectedCustomerId===id){ selectedCustomerId=null; updateSelectedBar(); }
   saveCartToStorage(); updateCartUI(); renderProducts();
 };
 
 // ─── ADD/REMOVE ITEMS ────────────────────────────────────
-window.addItemToSelected = function(productId, size) {
-  if(!selectedCustomerId||!cart.customers[selectedCustomerId]){ showToast('Pilih customer dulu!','red'); return; }
+window.addItemToSelected = async function(productId, size) {
+  var custId=selectedCustomerId;
+  if(!custId||!cart.customers[custId]){ showToast('Pilih customer dulu!','red'); return; }
   var p=products[productId]; if(!p) return;
   var isSoon=p.status==='coming_soon';
-  var stockQty=(p.sizes&&p.sizes[size])||0;
-  var inCartTotal=0;
-  Object.values(cart.customers).forEach(function(cust){ if(cust.items&&cust.items[productId+'_'+size]) inCartTotal+=cust.items[productId+'_'+size].qty; });
-  if(!isSoon&&inCartTotal>=stockQty){ showToast('Stok tidak mencukupi!','red'); return; }
+  if(!isSoon){
+    try {
+      if(!await takeStock(productId,size,1)){ showToast('Stok tidak mencukupi!','red'); return; }
+    } catch(e){ showToast('Gagal tambah: '+e.message,'red'); return; }
+  }
+  var cust=cart.customers[custId];
+  if(!cust){ if(!isSoon) await giveStock(productId,size,1); return; } // customer removed meanwhile
 
   var cartKey=productId+'_'+size;
-  var custItems=cart.customers[selectedCustomerId].items;
-  if(custItems[cartKey]){ custItems[cartKey].qty+=1; }
+  if(!cust.items) cust.items={};
+  if(cust.items[cartKey]){ cust.items[cartKey].qty+=1; }
   else {
     var retailPrice=parseFloat(p.priceRetail)||0;
-    custItems[cartKey]={productId:productId,size:size,qty:1,name:p.name,code:p.code||'',
+    cust.items[cartKey]={productId:productId,size:size,qty:1,name:p.name,code:p.code||'',
       retailPrice:retailPrice,sublivePrice:retailPrice>0?retailPrice-SUBLIVE_DISCOUNT:0,isSoon:isSoon};
   }
-  if(!isSoon){
-    var upd={}; upd['products/'+productId+'/sizes/'+size]=Math.max(0,stockQty-1);
-    update(ref(db,'/'),upd);
-  }
   saveCartToStorage(); updateCartUI(); renderProducts();
-  showToast('✓ EU'+size+' → '+cart.customers[selectedCustomerId].name,'green');
+  showToast('✓ EU'+size+' → '+cust.name,'green');
 };
 
-window.changeItemQty = function(custId, cartKey, delta) {
-  var item=cart.customers[custId]&&cart.customers[custId].items&&cart.customers[custId].items[cartKey];
-  if(!item) return;
-  var newQty=item.qty+delta;
-  if(newQty<=0){ removeItemFromCustomer(custId, cartKey); return; }
-  if(!item.isSoon){
-    var stockQty=(products[item.productId]&&products[item.productId].sizes&&products[item.productId].sizes[item.size])||0;
-    if(delta>0){
-      var inCartTotal=0;
-      Object.values(cart.customers).forEach(function(cust){ if(cust.items&&cust.items[cartKey]) inCartTotal+=cust.items[cartKey].qty; });
-      if(inCartTotal>=stockQty+1){ showToast('Stok tidak mencukupi!','red'); return; }
-      var upd={}; upd['products/'+item.productId+'/sizes/'+item.size]=Math.max(0,stockQty-1);
-      update(ref(db,'/'),upd);
-    } else {
-      var upd2={}; upd2['products/'+item.productId+'/sizes/'+item.size]=stockQty+1;
-      update(ref(db,'/'),upd2);
-    }
+window.changeItemQty = async function(custId, cartKey, delta) {
+  function find(){ var c=cart.customers[custId]; return c&&c.items&&c.items[cartKey]; }
+  var item=find(); if(!item) return;
+  if(item.qty+delta<=0){ removeItemFromCustomer(custId, cartKey); return; }
+  if(delta>0 && !item.isSoon){
+    try {
+      if(!await takeStock(item.productId,item.size,1)){ showToast('Stok tidak mencukupi!','red'); return; }
+    } catch(e){ showToast('Gagal: '+e.message,'red'); return; }
+    if(find()!==item){ await giveStock(item.productId,item.size,1); return; } // removed meanwhile
   }
-  item.qty=newQty;
+  item.qty+=delta;
   saveCartToStorage(); updateCartUI(); renderProducts();
+  if(delta<0 && !item.isSoon) await giveStock(item.productId,item.size,1);
 };
 
 window.removeItemFromCustomer = function(custId, cartKey) {
   var item=cart.customers[custId]&&cart.customers[custId].items&&cart.customers[custId].items[cartKey];
   if(!item) return;
-  if(!item.isSoon) returnStock(item.productId,item.size,item.qty);
   delete cart.customers[custId].items[cartKey];
   saveCartToStorage(); updateCartUI(); renderProducts();
+  if(!item.isSoon) giveStock(item.productId,item.size,item.qty);
 };
-
-async function returnStock(productId,size,qty){
-  var snap=await get(ref(db,'products/'+productId+'/sizes/'+size));
-  var cur=snap.val()||0;
-  var upd={}; upd['products/'+productId+'/sizes/'+size]=cur+qty;
-  await update(ref(db,'/'),upd);
-}
 
 // ─── UPDATE CART UI ──────────────────────────────────────
 window.updateCartUI = function() {
@@ -905,12 +915,7 @@ window.confirmSingleCheckout = async function() {
     itemLines.push(item.qty+'x '+item.code+' EU'+item.size+' @ RM'+item.sublivePrice+(item.isSoon?' (Soon)':''));
   });
 
-  // Generate Order ID
-  var last4 = String(phone).replace(/\D/g,'').slice(-4);
-  var weekKey = 'sl_counter_week'+getWeekNum()+'_'+new Date().getFullYear();
-  var counter = parseInt(localStorage.getItem(weekKey)||'0')+1;
-  localStorage.setItem(weekKey, counter);
-  var orderId = 'SL-'+last4+'-'+String(counter).padStart(3,'0');
+  var orderId = makeOrderId(phone);
 
   await push(ref(db,'sublive_orders'),{
     orderId: orderId,
@@ -929,6 +934,14 @@ window.confirmSingleCheckout = async function() {
   window.open('https://wa.me/'+ADMIN_WA+'?text='+encodeURIComponent(msg),'_blank');
   showToast('✅ Order '+orderId+' dihantar ke admin!','green');
 };
+
+function makeOrderId(phone) {
+  var last4 = String(phone).replace(/\D/g,'').slice(-4);
+  var weekKey = 'sl_counter_week'+getWeekNum()+'_'+new Date().getFullYear();
+  var counter = parseInt(localStorage.getItem(weekKey)||'0')+1;
+  localStorage.setItem(weekKey, counter);
+  return 'SL-'+last4+'-'+String(counter).padStart(3,'0');
+}
 
 function getWeekNum() {
   var d=new Date(), startOfYear=new Date(d.getFullYear(),0,1);
@@ -988,9 +1001,10 @@ window.confirmBulkCheckout = async function() {
     items.forEach(function(item){ var sub=item.sublivePrice*item.qty; total+=sub; itemLines.push(item.qty+'x '+item.code+' EU'+item.size+' @ RM'+item.sublivePrice); });
 
     await push(ref(db,'sublive_orders'),{
+      orderId:makeOrderId(d.phone),
       customer:{name:d.cust.name,phone:d.phone,address:d.address},
       items:items,total:total,subliveHost:currentUser.email,
-      status:'confirmed',createdAt:Date.now()
+      status:'confirmed',trackingNo:'',createdAt:Date.now()
     });
 
     var msg='🛍️ *PESANAN KASUT*\n\nNama: '+d.cust.name+'\nNo. WA: '+d.phone+'\nAlamat: '+d.address+'\n\n*Item:*\n'+itemLines.join('\n')+'\n\n*TOTAL: RM'+total.toFixed(2)+'*\n\nTerima kasih!';

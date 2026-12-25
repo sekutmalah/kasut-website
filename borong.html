@@ -332,7 +332,7 @@
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-auth.js";
-import { getDatabase, ref, onValue, update, push, get } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-database.js";
+import { getDatabase, ref, onValue, update, push, get, runTransaction } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-database.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCa-5_X-z0RMT_Oxz78gTvLWY9Z9_id6Zw",
@@ -411,6 +411,22 @@ onAuthStateChanged(auth, async function(user) {
   }
 });
 
+// ─── STOCK (atomic) ──────────────────────────────────────
+// Transactions, so two people selling the same size at once can't overwrite each other.
+async function takeStock(productId, size, qty) {
+  var res = await runTransaction(ref(db,'products/'+productId+'/sizes/'+size), function(cur) {
+    if(cur===null) return null; // not cached yet: server retries with the real value
+    if(cur<qty) return;         // not enough: abort
+    return cur-qty;
+  });
+  return res.committed && res.snapshot.val()!==null;
+}
+async function giveStock(productId, size, qty) {
+  await runTransaction(ref(db,'products/'+productId+'/sizes/'+size), function(cur) {
+    return cur===null ? null : cur+qty; // null: product was deleted, don't recreate it
+  });
+}
+
 // ─── CART STORAGE ────────────────────────────────────────
 function saveCartToStorage() {
   if(!currentUser) return;
@@ -435,16 +451,9 @@ function loadCartFromStorage() {
 }
 
 async function returnAllStock(cartData) {
-  var updates = {};
-  for(var key in cartData) {
-    var item = cartData[key];
-    if(!item.isSoon) {
-      var snap = await get(ref(db,'products/'+item.productId+'/sizes/'+item.size));
-      var cur = snap.val()||0;
-      updates['products/'+item.productId+'/sizes/'+item.size] = cur + item.qty;
-    }
-  }
-  if(Object.keys(updates).length) await update(ref(db,'/'), updates);
+  await Promise.all(Object.values(cartData).filter(function(item){ return !item.isSoon; }).map(function(item){
+    return giveStock(item.productId, item.size, item.qty);
+  }));
 }
 
 // ─── TIMER ───────────────────────────────────────────────
@@ -460,7 +469,8 @@ function startTimer() {
     var remaining = CART_EXPIRY_MS - (Date.now()-cartCreatedAt);
     if(remaining <= 0) {
       // Cart expired — return stock
-      returnAllStock(cart);
+      // (storage check: another open tab may have returned it already)
+      if(currentUser && localStorage.getItem('borong_cart_'+currentUser.uid)) returnAllStock(cart);
       cart = {}; cartCreatedAt = null;
       if(currentUser) localStorage.removeItem('borong_cart_'+currentUser.uid);
       updateCartUI(); renderProducts();
@@ -586,15 +596,14 @@ window.addToCart = async function(productId, size) {
   var isSoon=p.status==='coming_soon';
   var stockQty=(p.sizes&&p.sizes[size])||0;
   var cartKey=productId+'_'+size;
-  var inCart=(cart[cartKey]&&cart[cartKey].qty)||0;
 
   if(!isSoon && stockQty<=0){ showToast('Stok habis!','red'); return; }
 
   // DEDUCT STOCK IMMEDIATELY
   if(!isSoon) {
-    var newStock = Math.max(0, stockQty-1);
-    var upd={}; upd['products/'+productId+'/sizes/'+size]=newStock;
-    await update(ref(db,'/'), upd);
+    try {
+      if(!await takeStock(productId, size, 1)){ showToast('Stok habis!','red'); return; }
+    } catch(e){ showToast('Gagal tambah: '+e.message,'red'); return; }
   }
 
   if(cart[cartKey]){ cart[cartKey].qty+=1; }
@@ -619,42 +628,34 @@ window.addToCart = async function(productId, size) {
 
 // ─── CART OPERATIONS ─────────────────────────────────────
 window.changeQty = async function(cartKey, delta) {
-  if(!cart[cartKey]) return;
-  var item=cart[cartKey];
-  var newQty=item.qty+delta;
-
-  if(!item.isSoon) {
-    var snap=await get(ref(db,'products/'+item.productId+'/sizes/'+item.size));
-    var stockQty=snap.val()||0;
-    if(delta>0 && stockQty<=0){ showToast('Stok tidak mencukupi!','red'); return; }
-    var upd={}; upd['products/'+item.productId+'/sizes/'+item.size]=delta>0?Math.max(0,stockQty-1):stockQty+1;
-    await update(ref(db,'/'),upd);
+  var item=cart[cartKey]; if(!item) return;
+  if(delta<0 && item.qty<=1){ return removeFromCart(cartKey); }
+  if(delta>0 && !item.isSoon) {
+    try {
+      if(!await takeStock(item.productId, item.size, 1)){ showToast('Stok tidak mencukupi!','red'); return; }
+    } catch(e){ showToast('Gagal: '+e.message,'red'); return; }
+    if(cart[cartKey]!==item){ await giveStock(item.productId, item.size, 1); return; } // removed meanwhile
   }
-
-  if(newQty<=0){ delete cart[cartKey]; }
-  else { item.qty=newQty; }
+  item.qty+=delta;
   saveCartToStorage(); updateCartUI(); renderProducts();
+  if(delta<0 && !item.isSoon) await giveStock(item.productId, item.size, 1);
 };
 
 window.removeFromCart = async function(cartKey) {
   var item=cart[cartKey]; if(!item) return;
-  if(!item.isSoon) {
-    var snap=await get(ref(db,'products/'+item.productId+'/sizes/'+item.size));
-    var cur=snap.val()||0;
-    var upd={}; upd['products/'+item.productId+'/sizes/'+item.size]=cur+item.qty;
-    await update(ref(db,'/'),upd);
-  }
-  delete cart[cartKey];
+  delete cart[cartKey]; // first, so a double tap can't return the stock twice
   saveCartToStorage(); updateCartUI(); renderProducts();
+  if(!item.isSoon) await giveStock(item.productId, item.size, item.qty);
 };
 
 window.clearCart = async function() {
   if(!Object.keys(cart).length) return;
   if(!confirm('Kosongkan troli? Stock akan dikembalikan.')) return;
-  await returnAllStock(cart);
+  var old=cart;
   cart={}; cartCreatedAt=null;
   if(currentUser) localStorage.removeItem('borong_cart_'+currentUser.uid);
   updateCartUI(); renderProducts();
+  await returnAllStock(old);
 };
 
 function getTotalQty(){ return Object.values(cart).reduce(function(a,b){return a+b.qty;},0); }

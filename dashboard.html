@@ -404,7 +404,7 @@
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-auth.js";
-import { getDatabase, ref, onValue, update, push, get, set } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-database.js";
+import { getDatabase, ref, onValue, update, push, get, set, increment, runTransaction } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-database.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCa-5_X-z0RMT_Oxz78gTvLWY9Z9_id6Zw",
@@ -566,17 +566,18 @@ window.parsePaste = async function() {
   parsedOrders = [];
   var remarks = [];
 
-  lines.forEach(function(line, idx) {
+  lines.forEach(function(line) {
     var cols = line.split('\t');
     if(cols.length < 4) return;
+    var rowIdx = parsedOrders.length; // skipped lines must not shift the codes
     var name = (cols[0]||'').trim();
     var phone = (cols[1]||'').trim();
     var address = (cols[2]||'').trim();
     var postcode = (cols[3]||'').trim();
     var remark = (cols[4]||'').trim();
     var orderId = generateOrderId('DIR', phone);
-    parsedOrders.push({ orderId, name, phone, address, postcode, remark, itemCode: '', idx });
-    if(remark) remarks.push({ idx, remark });
+    parsedOrders.push({ orderId, name, phone, address, postcode, remark, itemCode: '', idx: rowIdx });
+    if(remark) remarks.push({ idx: rowIdx, remark });
   });
 
   renderParsedTable();
@@ -638,7 +639,7 @@ Kalau tak pasti, letak confidence "low" dan nyatakan dalam note. Kalau ada multi
 
     parsed.results.forEach(function(r) {
       aiResults[r.idx] = r;
-      if(parsedOrders[r.idx]) parsedOrders[r.idx].itemCode = r.code;
+      setOrderCode(r.idx, r.code);
     });
     renderAIRows(remarks, 'done');
     renderParsedTable();
@@ -670,8 +671,12 @@ function renderAIRows(remarks, status) {
 }
 
 window.updateAIResult = function(idx, val) {
-  if(parsedOrders[idx]) parsedOrders[idx].itemCode = val;
+  setOrderCode(idx, val);
 };
+function setOrderCode(idx, val) {
+  var o = parsedOrders.find(function(x){ return x.idx===idx; });
+  if(o) o.itemCode = val;
+}
 
 window.confirmAllAI = function() {
   // Update parsed orders with final AI values
@@ -696,7 +701,7 @@ function renderParsedTable() {
       '<td class="td-mono">'+o.phone+'</td>'+
       '<td style="max-width:200px;font-size:11px">'+o.address+'</td>'+
       '<td class="td-mono">'+o.postcode+'</td>'+
-      '<td><input type="text" value="'+o.itemCode+'" placeholder="Kod kasut..." onchange="parsedOrders['+i+'].itemCode=this.value" style="width:160px;padding:4px 8px;background:var(--bg);border:1px solid var(--border);color:var(--text);font-family:monospace;font-size:11px;outline:none"></td>'+
+      '<td><input type="text" value="'+o.itemCode+'" placeholder="Kod kasut..." onchange="updateAIResult('+o.idx+',this.value)" style="width:160px;padding:4px 8px;background:var(--bg);border:1px solid var(--border);color:var(--text);font-family:monospace;font-size:11px;outline:none"></td>'+
       '<td><button onclick="removeParsedOrder('+i+')" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px">×</button></td>'+
       '</tr>';
   }).join('');
@@ -1117,23 +1122,47 @@ window.renderBorongOrders = function() {
 window.updateBorongStatus = async function(id, newStatus) {
   var order = borongOrders[id];
   if(!order) return;
-  var updates = {};
+  var isOff = function(s){ return s==='cancelled' || s==='rejected'; };
+  var wasOff = isOff(order.status), nowOff = isOff(newStatus);
+  var stockItems = (order.items||[]).filter(function(it){
+    return !it.isSoon && it.productId && products[it.productId];
+  });
+  var path = function(it){ return 'products/'+it.productId+'/sizes/'+it.size; };
+  var updates = {}, msg = '✅ Status dikemaskini!';
   updates['orders/'+id+'/status'] = newStatus;
-  // Revert stock if cancelled or rejected
-  if(newStatus === 'cancelled' || newStatus === 'rejected') {
-    for(var i=0; i<(order.items||[]).length; i++) {
-      var item = order.items[i];
-      if(!item.isSoon && item.productId) {
-        var snap = await get(ref(db,'products/'+item.productId+'/sizes/'+item.size));
-        var cur = snap.val()||0;
-        updates['products/'+item.productId+'/sizes/'+item.size] = cur + item.qty;
+
+  try {
+    if(nowOff && !wasOff) {
+      // Return stock once only — not again on cancelled <-> rejected
+      stockItems.forEach(function(it){ updates[path(it)] = increment(it.qty); });
+      msg = '✅ Status dikemaskini & stock dikembalikan!';
+    } else if(wasOff && !nowOff) {
+      // Order is active again — take its stock back out
+      var taken = [];
+      for(var i=0; i<stockItems.length; i++) {
+        var it = stockItems[i];
+        var res = await runTransaction(ref(db,path(it)), function(cur){
+          if(cur===null) return null;
+          if(cur<it.qty) return;
+          return cur-it.qty;
+        });
+        if(!res.committed || res.snapshot.val()===null) {
+          var undo = {};
+          taken.forEach(function(t){ undo[path(t)] = increment(t.qty); });
+          if(taken.length) await update(ref(db,'/'), undo);
+          renderBorongOrders();
+          showToast('Stok '+(it.code||'')+' EU'+it.size+' tak cukup — status tak ditukar.','red');
+          return;
+        }
+        taken.push(it);
       }
+      msg = '✅ Status dikemaskini & stock ditolak semula!';
     }
     await update(ref(db,'/'), updates);
-    showToast('✅ Status dikemaskini & stock dikembalikan!','green');
-  } else {
-    await update(ref(db,'/'), updates);
-    showToast('✅ Status dikemaskini!','green');
+    showToast(msg,'green');
+  } catch(e) {
+    renderBorongOrders();
+    showToast('Error: '+e.message,'red');
   }
 };
 
