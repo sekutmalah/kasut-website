@@ -26,6 +26,8 @@
   .field input { width: 100%; padding: 12px 14px; background: var(--bg); border: 1px solid var(--border); color: var(--text); font-family: 'DM Sans', sans-serif; font-size: 15px; outline: none; }
   .field input:focus { border-color: var(--purple); }
   .btn-login { width: 100%; padding: 14px; background: var(--purple); color: #fff; border: none; font-family: 'Bebas Neue', sans-serif; font-size: 20px; letter-spacing: 3px; cursor: pointer; }
+  .btn-reset { display: block; width: 100%; min-height: 44px; margin-top: 8px; background: none; border: none; color: var(--text); font: inherit; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+  .reset-msg { font-size: 13px; line-height: 1.5; text-align: center; overflow-wrap: anywhere; }
   .login-err { color: var(--red); font-size: 13px; margin-top: 10px; display: none; }
 
   /* APP */
@@ -233,6 +235,8 @@
     </div>
     <button class="btn-login" onclick="doLogin()">LOG MASUK</button>
     <div class="login-err" id="loginErr">Email atau password salah.</div>
+    <button type="button" class="btn-reset" id="btnReset" onclick="resetPassword()">Lupa password?</button>
+    <div class="reset-msg" id="resetMsg" role="status"></div>
   </div>
 </div>
 
@@ -377,7 +381,7 @@
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-app.js";
-import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-auth.js";
+import { getAuth, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-auth.js";
 import { getDatabase, ref, onValue, update, push, get, runTransaction, query, orderByChild, equalTo } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-database.js";
 
 const firebaseConfig = {
@@ -405,6 +409,17 @@ let checkoutMode = 'single';
 let cart = { customers: {}, createdAt: null };
 
 // ─── AUTH ────────────────────────────────────────────────
+window.resetPassword = async function() {
+  const say = (t, ok) => { const m = document.getElementById('resetMsg'); m.textContent = t; m.style.color = ok ? 'var(--green)' : '#ff8a80'; };
+  const email = document.getElementById('loginEmail').value.trim(), btn = document.getElementById('btnReset');
+  if (!email) { say('Isi email dulu, lepas tu tekan sekali lagi.'); document.getElementById('loginEmail').focus(); return; }
+  btn.disabled = true; say('Menghantar...', true);
+  // Same answer whether or not the account exists, so the page does not reveal staff emails
+  const sent = 'Kalau ' + email + ' ada akaun, link reset dah dihantar. Semak inbox dan Spam.';
+  try { auth.languageCode = 'ms'; await sendPasswordResetEmail(auth, email); say(sent, true); }
+  catch (e) { say(e.code === 'auth/user-not-found' ? sent : e.code === 'auth/invalid-email' ? 'Email tak betul. Semak ejaan.' : e.code === 'auth/too-many-requests' ? 'Terlalu banyak cubaan. Tunggu sekejap dan cuba lagi.' : 'Tak dapat hantar. Semak internet dan cuba lagi.', e.code === 'auth/user-not-found'); }
+  btn.disabled = false;
+};
 window.doLogin = async function() {
   var email = document.getElementById('loginEmail').value.trim();
   var pass = document.getElementById('loginPass').value;
