@@ -476,7 +476,7 @@
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-app.js";
-import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, createUserWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-auth.js";
+import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, createUserWithEmailAndPassword, deleteUser } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-auth.js";
 import { getDatabase, ref, onValue, set, update, remove, push, get, runTransaction } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-database.js";
 
 const firebaseConfig = {
@@ -497,6 +497,7 @@ const db = getDatabase(app);
 let products = {};
 let currentUser = null;
 let isAdmin = false;
+let userApp = null; // only used to create staff accounts
 let currentRole = '';
 let selectedSize = '';
 let selectedStatus = 'all'; // Status filter: all | instock | low | out | soon
@@ -520,10 +521,10 @@ onAuthStateChanged(auth, async function(user) {
     currentUser = user;
     var snap = await get(ref(db, 'users/'+user.uid));
     var ud = snap.val();
-    var role = ud ? ud.role : 'host';
+    var role = ud && ud.role;
 
     // Block sublive & borong users
-    if (role === 'sublive' || role === 'borong') {
+    if (['admin','admin_bos','host'].indexOf(role) < 0) {
       showToast('Akaun ini tiada akses host panel.', 'red');
       signOut(auth); return;
     }
@@ -1046,8 +1047,10 @@ window.saveUser = async function() {
     if(!namaSl||!waSl) { showToast('Nama dan WA sub live host wajib diisi!','red'); return; }
   }
 
+  // A second Firebase app creates the account, so the admin stays signed in as themselves
+  var auth2 = getAuth(userApp = userApp || initializeApp(firebaseConfig, 'tambah-user')), cred = null;
   try {
-    var cred = await createUserWithEmailAndPassword(auth, email, pass);
+    cred = await createUserWithEmailAndPassword(auth2, email, pass);
     var userData = {email:email, role:role, createdAt:Date.now()};
     if (role==='borong') {
       userData.nama = document.getElementById('uNamaBorong').value.trim();
@@ -1059,11 +1062,16 @@ window.saveUser = async function() {
       userData.nama = document.getElementById('uNamaSublive').value.trim();
       userData.phone = document.getElementById('uWaSublive').value.trim();
     }
-    await set(ref(db,'users/'+cred.user.uid), userData);
+    try { await set(ref(db,'users/'+cred.user.uid), userData); }
+    catch(e) { await deleteUser(cred.user).catch(function(){}); throw e; } // no half-made accounts
     showToast('User '+email+' berjaya dicipta!','green');
     closeModal('userModal');
     loadUsers();
-  } catch(e) { showToast('Error: '+e.message,'red'); }
+  } catch(e) {
+    var m = {'auth/email-already-in-use':'Email ini dah ada akaun.','auth/invalid-email':'Email tak sah.','auth/admin-restricted-operation':'Pendaftaran akaun ditutup di Firebase. Hidupkan dulu.','auth/operation-not-allowed':'Pendaftaran akaun ditutup di Firebase. Hidupkan dulu.'}[e.code];
+    showToast(m || 'Error: '+e.message,'red');
+  }
+  if (cred) signOut(auth2).catch(function(){});
 };
 
 // ─── UTILS ───────────────────────────────────────────────

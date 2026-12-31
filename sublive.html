@@ -378,7 +378,7 @@
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-auth.js";
-import { getDatabase, ref, onValue, update, push, get, runTransaction } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-database.js";
+import { getDatabase, ref, onValue, update, push, get, runTransaction, query, orderByChild, equalTo } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-database.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCa-5_X-z0RMT_Oxz78gTvLWY9Z9_id6Zw",
@@ -498,9 +498,13 @@ window.switchMainTab = function(tab) {
   if(tab==='orders') loadMyOrders();
 };
 
+// Own orders only. The full read is a fallback for database rules without the index.
+function getMine(path, field, value) {
+  return get(query(ref(db,path), orderByChild(field), equalTo(value))).catch(function(){ return get(ref(db,path)); });
+}
 function loadMyOrders() {
   if(!currentUser) return;
-  get(ref(db,'sublive_orders')).then(function(snap) {
+  getMine('sublive_orders','subliveHost',currentUser.email).then(function(snap) {
     var allOrders = snap.val()||{};
     var myOrders = Object.values(allOrders).filter(function(o){
       return o.subliveHost === currentUser.email;
